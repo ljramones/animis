@@ -56,5 +56,14 @@ jobs:
           echo "74b535df7f3503427d4c56349f0954869d05a3dafc634c706d812e9ab15d1f06  $archive" | shasum -a 256 -c -
           unzip -qo "$archive"
           sh meshforge-1.3.0/install.sh
+      - name: Install dynamis-collision-1.1.2
+        shell: bash
+        run: |
+          cd "$(mktemp -d "$RUNNER_TEMP/bundle.XXXXXXXX")"
+          archive=dynamis-collision-1.1.2-maven.zip
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/ljramones/DynamisCollision/releases/download/v1.1.2/$archive"
+          echo "e8a8ccf5c5d3d397e3485a160e6b05f46231d4c8553ebe658257a664980e7b4a  $archive" | shasum -a 256 -c -
+          unzip -q "$archive"
+          sh dynamis-collision-1.1.2/install.sh "-Dmaven.repo.local=$MAVEN_REPOSITORY"
       - name: Verify the full reactor
         run: mvn -B -ntp clean verify
