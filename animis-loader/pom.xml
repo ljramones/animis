@@ -29,7 +29,7 @@
 
     <dependency>
       <groupId>org.dynamisengine</groupId>
-      <artifactId>vectrix</artifactId>
+      <artifactId>vectrix-core</artifactId>
       <version>${vectrix.version}</version>
     </dependency>
 
