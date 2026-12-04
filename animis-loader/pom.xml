@@ -24,7 +24,7 @@
     <dependency>
       <groupId>org.dynamisengine</groupId>
       <artifactId>meshforge-loader</artifactId>
-      <version>1.1.0</version>
+      <version>${meshforge.version}</version>
     </dependency>
 
     <dependency>

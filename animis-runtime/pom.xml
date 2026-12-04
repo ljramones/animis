@@ -27,11 +27,6 @@
       <version>${vectrix.version}</version>
     </dependency>
 
-    <dependency>
-      <groupId>org.dynamisengine</groupId>
-      <artifactId>meshforge</artifactId>
-      <version>${meshforge.version}</version>
-    </dependency>
 
     <dependency>
       <groupId>org.dynamisengine.collision</groupId>
