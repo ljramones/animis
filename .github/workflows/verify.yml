@@ -11,7 +11,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+      - name: Use a fresh Maven repository for release bundles
+        shell: bash
+        run: |
+          repo=$(mktemp -d "$RUNNER_TEMP/maven.XXXXXXXX")
+          filters="$repo/.remoteRepositoryFilters"
+          mkdir -p "$filters"
+          printf '%s\n' '*' '!org.dynamisengine' '!org.animis' '!com.cognitivedynamics' > "$filters/groupId-third-party.txt"
+          echo '<settings><mirrors><mirror><id>third-party</id><mirrorOf>*</mirrorOf><url>https://repo.maven.apache.org/maven2</url></mirror></mirrors></settings>' > "$repo/ci-settings.xml"
+          echo "MAVEN_REPOSITORY=$repo" >> "$GITHUB_ENV"
+          echo "MAVEN_OPTS=${MAVEN_OPTS:-} -Dmaven.repo.local=$repo -Daether.remoteRepositoryFilter.groupId=true" >> "$GITHUB_ENV"
+          echo "MAVEN_ARGS=--settings $repo/ci-settings.xml" >> "$GITHUB_ENV"
       - name: Install Vectrix 4.1.0
         shell: bash
         run: |
@@ -30,14 +40,5 @@ jobs:
           echo "74b535df7f3503427d4c56349f0954869d05a3dafc634c706d812e9ab15d1f06  $archive" | shasum -a 256 -c -
           unzip -qo "$archive"
           sh meshforge-1.3.0/install.sh
-      - name: Check out Collision detection
-        uses: actions/checkout@v4
-        with:
-          repository: ljramones/DynamisCollision
-          ref: 12d37a2c4666fb2c4f0f36b5a3c091625dabd320
-          path: .ci/DynamisCollision
-          persist-credentials: false
-      - name: Install Collision detection
-        run: mvn -B -ntp -f .ci/DynamisCollision/pom.xml -pl collision_detection -am -Dmaven.test.skip=true -Dmaven.javadoc.skip=true -Dgpg.skip=true install
       - name: Verify the full reactor
         run: mvn -B -ntp clean verify
