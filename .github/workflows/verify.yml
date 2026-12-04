@@ -30,4 +30,14 @@ jobs:
           echo "74b535df7f3503427d4c56349f0954869d05a3dafc634c706d812e9ab15d1f06  $archive" | shasum -a 256 -c -
           unzip -qo "$archive"
           sh meshforge-1.3.0/install.sh
-      - run: mvn -B -ntp verify
+      - name: Check out Collision detection
+        uses: actions/checkout@v4
+        with:
+          repository: ljramones/DynamisCollision
+          ref: 12d37a2c4666fb2c4f0f36b5a3c091625dabd320
+          path: .ci/DynamisCollision
+          persist-credentials: false
+      - name: Install Collision detection
+        run: mvn -B -ntp -f .ci/DynamisCollision/pom.xml -pl collision_detection -am -Dmaven.test.skip=true -Dmaven.javadoc.skip=true -Dgpg.skip=true install
+      - name: Verify the full reactor
+        run: mvn -B -ntp clean verify
