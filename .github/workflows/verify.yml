@@ -68,5 +68,14 @@ jobs:
           echo "e8a8ccf5c5d3d397e3485a160e6b05f46231d4c8553ebe658257a664980e7b4a  $archive" | shasum -a 256 -c -
           unzip -q "$archive"
           sh dynamis-collision-1.1.2/install.sh "-Dmaven.repo.local=$MAVEN_REPOSITORY"
+      - name: Install DynamisGltf 1.0.0
+        shell: bash
+        run: |
+          cd "$(mktemp -d "$RUNNER_TEMP/dynamis-gltf.XXXXXXXX")"
+          archive=dynamis-gltf-1.0.0-maven.zip
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/ljramones/DynamisGltf/releases/download/v1.0.0/$archive"
+          echo "6c239ee7862b53bf3b43cc148c55f2c6e20c10a9f54e7791ac6ef855c2c94468  $archive" | sha256sum --check
+          unzip -q "$archive"
+          sh dynamis-gltf-1.0.0/install.sh "-Dmaven.repo.local=$MAVEN_REPOSITORY"
       - name: Verify the full reactor
         run: mvn -B -ntp clean verify
