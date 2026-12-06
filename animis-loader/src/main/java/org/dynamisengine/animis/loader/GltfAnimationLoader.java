@@ -11,13 +11,12 @@ import org.dynamisengine.animis.skeleton.Skeleton;
 import org.dynamisengine.vectrix.core.Matrix4f;
 import org.dynamisengine.vectrix.core.Quaternionf;
 import org.dynamisengine.vectrix.core.Vector3f;
-import org.dynamisengine.meshforge.loader.gltf.read.MiniJson;
+import org.dynamisengine.gltf.GltfReader;
+import org.dynamisengine.gltf.GltfDocument;
+import org.dynamisengine.gltf.GltfAccessor;
+import org.dynamisengine.gltf.GltfLimits;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,50 +26,26 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-import static org.dynamisengine.animis.loader.GltfAccessorReader.*;
-import static org.dynamisengine.animis.loader.GltfJsonHelper.*;
-
 public final class GltfAnimationLoader implements AnimationLoader {
   private static final float DEFAULT_INTERVAL = 1.0f / 30.0f;
-  private static final int GLB_MAGIC = 0x46546C67;
-  private static final int GLB_VERSION = 2;
-  private static final int CHUNK_JSON = 0x4E4F534A;
-  private static final int CHUNK_BIN = 0x004E4942;
-
   @Override
   public AnimationLoadResult load(final Path path) throws IOException {
-    if (path == null) {
-      throw new IllegalArgumentException("path must be non-null");
-    }
-    final byte[] bytes = Files.readAllBytes(path);
-    final String name = path.getFileName().toString().toLowerCase();
-    if (name.endsWith(".glb") || isGlb(bytes)) {
-      return loadGlb(bytes, path.getParent());
-    }
-    return loadGltfJson(new String(bytes, StandardCharsets.UTF_8), path.getParent(), null);
+    if (path == null) throw new IllegalArgumentException("path must be non-null");
+    return loadDocument(GltfReader.read(path));
   }
 
   @Override
   public AnimationLoadResult load(final InputStream stream, final String formatHint) throws IOException {
-    if (stream == null) {
-      throw new IllegalArgumentException("stream must be non-null");
-    }
-    final byte[] bytes = stream.readAllBytes();
-    final String hint = formatHint == null ? "" : formatHint.toLowerCase();
-    if (hint.contains("glb") || isGlb(bytes)) {
-      return loadGlb(bytes, null);
-    }
-    return loadGltfJson(new String(bytes, StandardCharsets.UTF_8), null, null);
+    if (stream == null) throw new IllegalArgumentException("stream must be non-null");
+    boolean binary = formatHint != null && formatHint.toLowerCase(java.util.Locale.ROOT).contains("glb");
+    return loadDocument(GltfReader.read(stream, null, GltfLimits.DEFAULT, binary));
   }
 
-  private AnimationLoadResult loadGltfJson(final String json, final Path baseDir, final byte[] embeddedBin) throws IOException {
-    final Map<String, Object> root = MiniJson.parseObject(json);
-    final List<Map<String, Object>> nodes = objectList(root.get("nodes"));
-    final List<Map<String, Object>> skins = objectList(root.get("skins"));
-    final List<Map<String, Object>> animations = objectList(root.get("animations"));
-    final List<Map<String, Object>> accessors = objectList(root.get("accessors"));
-    final List<Map<String, Object>> views = objectList(root.get("bufferViews"));
-    final List<ByteBuffer> buffers = loadBuffers(baseDir, root, embeddedBin);
+  private AnimationLoadResult loadDocument(final GltfDocument document) {
+    final var nodes = document.nodes();
+    final var skins = document.skins();
+    final var animations = document.animations();
+    final var accessors = document.accessors();
     final Map<Integer, Integer> parentNodeMap = buildParentNodeMap(nodes);
 
     if (skins.isEmpty()) {
@@ -80,7 +55,7 @@ public final class GltfAnimationLoader implements AnimationLoader {
     final ArrayList<SkinContext> skinContexts = new ArrayList<>();
     final Set<Integer> allJointNodes = new HashSet<>();
     for (int skinIndex = 0; skinIndex < skins.size(); skinIndex++) {
-      final SkinContext context = buildSkinContext(skinIndex, skins.get(skinIndex), nodes, parentNodeMap, accessors, views, buffers);
+      final SkinContext context = buildSkinContext(skinIndex, skins.get(skinIndex), nodes, parentNodeMap, accessors);
       skinContexts.add(context);
       allJointNodes.addAll(context.nodeToJoint.keySet());
     }
@@ -90,12 +65,12 @@ public final class GltfAnimationLoader implements AnimationLoader {
     final ArrayList<Clip> clips = new ArrayList<>();
     final HashMap<Integer, Integer> clipToSkeleton = new HashMap<>();
     for (int animIndex = 0; animIndex < animations.size(); animIndex++) {
-      final Map<String, Object> animation = animations.get(animIndex);
-      final String baseName = stringOr(animation.get("name"), "animation_" + animIndex);
+      final var animation = animations.get(animIndex);
+      final String baseName = animation.name() == null ? "animation_" + animIndex : animation.name();
       for (int skinIndex = 0; skinIndex < skinContexts.size(); skinIndex++) {
         final SkinContext skin = skinContexts.get(skinIndex);
         final Clip clip = buildClipForSkin(
-            animation, baseName, skin, accessors, views, buffers, animIndex, skinIndex);
+            animation, baseName, skin, accessors, animIndex, skinIndex);
         if (clip == null) {
           continue;
         }
@@ -109,78 +84,13 @@ public final class GltfAnimationLoader implements AnimationLoader {
     return new AnimationLoadResult(skeletons, clips, clipToSkeleton);
   }
 
-  private static boolean isGlb(final byte[] bytes) {
-    if (bytes.length < 4) {
-      return false;
-    }
-    final int magic = ByteBuffer.wrap(bytes, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
-    return magic == GLB_MAGIC;
-  }
-
-  private AnimationLoadResult loadGlb(final byte[] bytes, final Path baseDir) throws IOException {
-    if (bytes.length < 12) {
-      throw new IOException("Truncated GLB header");
-    }
-    final ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-    final int magic = buffer.getInt();
-    if (magic != GLB_MAGIC) {
-      throw new IOException("Invalid GLB magic header");
-    }
-    final int version = buffer.getInt();
-    if (version != GLB_VERSION) {
-      throw new IOException("Unsupported GLB version: " + version);
-    }
-    final int length = buffer.getInt();
-    if (length != bytes.length) {
-      throw new IOException("GLB length mismatch");
-    }
-
-    byte[] jsonChunk = null;
-    byte[] binChunk = null;
-    while (buffer.remaining() > 0) {
-      if (buffer.remaining() < 8) {
-        throw new IOException("Truncated GLB chunk header");
-      }
-      final int chunkLength = buffer.getInt();
-      final int chunkType = buffer.getInt();
-      if (chunkLength < 0 || chunkLength > buffer.remaining()) {
-        throw new IOException("Invalid GLB chunk length");
-      }
-      final byte[] data = new byte[chunkLength];
-      buffer.get(data);
-      if (chunkType == CHUNK_JSON) {
-        if (jsonChunk != null) {
-          throw new IOException("GLB contains multiple JSON chunks");
-        }
-        jsonChunk = data;
-      } else if (chunkType == CHUNK_BIN && binChunk == null) {
-        binChunk = data;
-      }
-    }
-    if (jsonChunk == null) {
-      throw new IOException("GLB missing JSON chunk");
-    }
-    final String jsonStr = sanitizeJsonChunk(jsonChunk);
-    return loadGltfJson(jsonStr, baseDir, binChunk);
-  }
-
-  private static String sanitizeJsonChunk(final byte[] jsonChunk) {
-    int end = jsonChunk.length;
-    while (end > 0 && jsonChunk[end - 1] == 0) {
-      end--;
-    }
-    return new String(jsonChunk, 0, end, StandardCharsets.UTF_8);
-  }
-
   private static SkinContext buildSkinContext(
       final int skinIndex,
-      final Map<String, Object> skin,
-      final List<Map<String, Object>> nodes,
+      final GltfDocument.Skin skin,
+      final List<GltfDocument.Node> nodes,
       final Map<Integer, Integer> parentNodeMap,
-      final List<Map<String, Object>> accessors,
-      final List<Map<String, Object>> views,
-      final List<ByteBuffer> buffers) {
-    final List<Object> skinJoints = list(skin.get("joints"));
+      final List<GltfAccessor> accessors) {
+    final var skinJoints = skin.joints();
     if (skinJoints.isEmpty()) {
       throw new IllegalArgumentException("skin[" + skinIndex + "] joints is empty");
     }
@@ -188,12 +98,12 @@ public final class GltfAnimationLoader implements AnimationLoader {
     final HashMap<Integer, Integer> nodeToJoint = new HashMap<>();
     final ArrayList<Integer> jointNodes = new ArrayList<>(skinJoints.size());
     for (int i = 0; i < skinJoints.size(); i++) {
-      final int nodeIndex = asInt(skinJoints.get(i));
+      final int nodeIndex = skinJoints.get(i);
       nodeToJoint.put(nodeIndex, i);
       jointNodes.add(nodeIndex);
     }
 
-    final float[] inverseBind = readInverseBindMatrices(skin, accessors, views, buffers, jointNodes.size());
+    final float[] inverseBind = readInverseBindMatrices(skin, accessors, jointNodes.size());
     final Matrix4f[] worldBind = inverseBind == null ? null : invertAllMat4(inverseBind, jointNodes.size());
 
     final ArrayList<Joint> joints = new ArrayList<>(jointNodes.size());
@@ -216,7 +126,7 @@ public final class GltfAnimationLoader implements AnimationLoader {
       } else {
         bind = bindFromNode(nodes.get(nodeIndex));
       }
-      final String name = stringOr(nodes.get(nodeIndex).get("name"), "joint_" + i);
+      final String name = nodes.get(nodeIndex).name() == null ? "joint_" + i : nodes.get(nodeIndex).name();
       joints.add(new Joint(i, name, parentJoint, bind));
     }
 
@@ -244,16 +154,14 @@ public final class GltfAnimationLoader implements AnimationLoader {
   }
 
   private static Clip buildClipForSkin(
-      final Map<String, Object> animation,
+      final GltfDocument.Animation animation,
       final String baseName,
       final SkinContext skin,
-      final List<Map<String, Object>> accessors,
-      final List<Map<String, Object>> views,
-      final List<ByteBuffer> buffers,
+      final List<GltfAccessor> accessors,
       final int animIndex,
       final int skinIndex) {
-    final List<Map<String, Object>> channels = objectList(animation.get("channels"));
-    final List<Map<String, Object>> samplers = objectList(animation.get("samplers"));
+    final var channels = animation.channels();
+    final var samplers = animation.samplers();
     if (channels.isEmpty() || samplers.isEmpty()) {
       return null;
     }
@@ -262,25 +170,24 @@ public final class GltfAnimationLoader implements AnimationLoader {
     float duration = 0f;
     float minInterval = Float.MAX_VALUE;
     for (int c = 0; c < channels.size(); c++) {
-      final Map<String, Object> channel = channels.get(c);
-      final Map<String, Object> target = objectMap(channel.get("target"));
-      final int nodeIndex = asInt(target.get("node"));
+      final var channel = channels.get(c);
+      final int nodeIndex = channel.node();
       final Integer jointIndex = skin.nodeToJoint.get(nodeIndex);
       if (jointIndex == null) {
         continue;
       }
-      final String path = stringOr(target.get("path"), "");
+      final String path = channel.path();
       if (!path.equals("translation") && !path.equals("rotation") && !path.equals("scale")) {
         continue;
       }
 
-      final int samplerIndex = asInt(channel.get("sampler"));
-      final Map<String, Object> sampler = samplers.get(samplerIndex);
-      final String interpolation = stringOr(sampler.get("interpolation"), "LINEAR");
-      final int inputAccessor = asInt(sampler.get("input"));
-      final int outputAccessor = asInt(sampler.get("output"));
-      final Accessor input = accessor(accessors, views, inputAccessor);
-      final Accessor output = accessor(accessors, views, outputAccessor);
+      final int samplerIndex = channel.sampler();
+      final var sampler = samplers.get(samplerIndex);
+      final String interpolation = sampler.interpolation();
+      final int inputAccessor = sampler.input();
+      final int outputAccessor = sampler.output();
+      final var input = accessors.get(inputAccessor);
+      final var output = accessors.get(outputAccessor);
       if (input.components() != 1) {
         throw new IllegalArgumentException("Sampler input accessor must be SCALAR");
       }
@@ -291,8 +198,8 @@ public final class GltfAnimationLoader implements AnimationLoader {
       if (output.count() != input.count()) {
         throw new IllegalArgumentException("Sampler input/output keyframe count mismatch");
       }
-      final float[] times = readFloatAccessorData(input, buffers);
-      final float[] values = readFloatAccessorData(output, buffers);
+      final float[] times = floats(input);
+      final float[] values = floats(output);
       if (times.length == 0) {
         continue;
       }
@@ -370,23 +277,32 @@ public final class GltfAnimationLoader implements AnimationLoader {
   }
 
   private static float[] readInverseBindMatrices(
-      final Map<String, Object> skin,
-      final List<Map<String, Object>> accessors,
-      final List<Map<String, Object>> views,
-      final List<ByteBuffer> buffers,
+      final GltfDocument.Skin skin,
+      final List<GltfAccessor> accessors,
       final int expectedJoints) {
-    final Object accessorObj = skin.get("inverseBindMatrices");
-    if (!(accessorObj instanceof Number number)) {
-      return null;
-    }
-    final Accessor acc = accessor(accessors, views, number.intValue());
+    if (skin.inverseBindMatrices() == null) return null;
+    final var acc = accessors.get(skin.inverseBindMatrices());
     if (acc.components() != 16) {
       throw new IllegalArgumentException("inverseBindMatrices accessor must be MAT4");
     }
     if (acc.count() != expectedJoints) {
       throw new IllegalArgumentException("inverseBindMatrices count does not match joint count");
     }
-    return readFloatAccessorData(acc, buffers);
+    return floats(acc);
+  }
+
+  private static float[] floats(final GltfAccessor accessor) {
+    if (accessor.componentType() != 5126) {
+      throw new IllegalArgumentException("Animation and inverse bind accessors must use FLOAT components");
+    }
+    final float[] values = new float[Math.multiplyExact(accessor.count(), accessor.components())];
+    int offset = 0;
+    for (int element = 0; element < accessor.count(); element++) {
+      for (int component = 0; component < accessor.components(); component++) {
+        values[offset++] = accessor.getFloat(element, component);
+      }
+    }
+    return values;
   }
 
   private static Matrix4f[] invertAllMat4(final float[] mats, final int count) {
@@ -402,35 +318,32 @@ public final class GltfAnimationLoader implements AnimationLoader {
     return out;
   }
 
-  private static Map<Integer, Integer> buildParentNodeMap(final List<Map<String, Object>> nodes) {
+  private static Map<Integer, Integer> buildParentNodeMap(final List<GltfDocument.Node> nodes) {
     final HashMap<Integer, Integer> parent = new HashMap<>();
     for (int i = 0; i < nodes.size(); i++) {
-      for (final Object child : list(nodes.get(i).get("children"))) {
-        parent.put(asInt(child), i);
+      for (final int child : nodes.get(i).children()) {
+        parent.put(child, i);
       }
     }
     return parent;
   }
 
-  private static void validateChannelTargets(final List<Map<String, Object>> animations, final Set<Integer> jointNodes) {
-    for (final Map<String, Object> animation : animations) {
-      for (final Map<String, Object> channel : objectList(animation.get("channels"))) {
-        final Map<String, Object> target = objectMap(channel.get("target"));
-        final int nodeIndex = asInt(target.get("node"));
-        if (!jointNodes.contains(nodeIndex)) {
-          throw new IllegalArgumentException("Animation channel target node is not part of any skin joints: " + nodeIndex);
+  private static void validateChannelTargets(final List<GltfDocument.Animation> animations, final Set<Integer> jointNodes) {
+    for (var animation : animations) {
+      for (var channel : animation.channels()) {
+        if (!jointNodes.contains(channel.node())) {
+          throw new IllegalArgumentException("Animation channel target node is not part of any skin joints: " + channel.node());
         }
       }
     }
   }
 
-  private static BindTransform bindFromNode(final Map<String, Object> node) {
-    final float[] t = floatArray(node.get("translation"), 3, new float[] {0f, 0f, 0f});
-    final Quaternionf q = new Quaternionf();
-    final float[] r = floatArray(node.get("rotation"), 4, new float[] {0f, 0f, 0f, 1f});
-    q.set(r[0], r[1], r[2], r[3]).normalize();
-    final float[] s = floatArray(node.get("scale"), 3, new float[] {1f, 1f, 1f});
-    return new BindTransform(t[0], t[1], t[2], q.x, q.y, q.z, q.w, s[0], s[1], s[2]);
+  private static BindTransform bindFromNode(final GltfDocument.Node node) {
+    final var t = node.translation().isEmpty() ? List.of(0f, 0f, 0f) : node.translation();
+    final var r = node.rotation().isEmpty() ? List.of(0f, 0f, 0f, 1f) : node.rotation();
+    final var s = node.scale().isEmpty() ? List.of(1f, 1f, 1f) : node.scale();
+    final var q = new Quaternionf(r.get(0), r.get(1), r.get(2), r.get(3)).normalize();
+    return new BindTransform(t.get(0), t.get(1), t.get(2), q.x, q.y, q.z, q.w, s.get(0), s.get(1), s.get(2));
   }
 
   private static float[] normalizeQuaternionArray(final float[] q) {

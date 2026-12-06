@@ -23,8 +23,8 @@
 
     <dependency>
       <groupId>org.dynamisengine</groupId>
-      <artifactId>meshforge-loader</artifactId>
-      <version>${meshforge.version}</version>
+      <artifactId>dynamis-gltf</artifactId>
+      <version>${dynamis-gltf.version}</version>
     </dependency>
 
     <dependency>
